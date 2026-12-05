@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FotoFix</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="top">
+  <strong class="logo"><img src="/logo.svg" alt="">FotoFix</strong>
+  <div class="folder">
+    <input id="folder" type="text" placeholder="Ścieżka folderu, np. C:\Zdjęcia\'24 Wakacje" spellcheck="false">
+    <button id="pick" title="Wybierz folder w oknie Windows">Wybierz…</button>
+    <button id="open" class="primary">Wczytaj</button>
+    <label class="chk"><input id="recursive" type="checkbox" checked> podfoldery</label>
+    <button id="rescan" title="Wczytaj ponownie (np. po zmianach w innym programie)">⟳</button>
+  </div>
+  <div class="viewopts">
+    <select id="filter" title="Filtr">
+      <option value="all">Wszystkie</option>
+      <option value="nogps">Bez lokalizacji</option>
+      <option value="nodate">Bez daty w metadanych</option>
+      <option value="rotate">Sugerowany obrót</option>
+      <option value="anom">Anomalie dat</option>
+      <option value="image">Tylko zdjęcia</option>
+      <option value="video">Tylko filmy</option>
+    </select>
+    <select id="sort" title="Sortowanie">
+      <option value="date">wg daty</option>
+      <option value="name">wg nazwy</option>
+    </select>
+    <input id="zoom" type="range" min="90" max="280" value="150" title="Rozmiar miniatur">
+  </div>
+</header>
+<div id="statusbar"><span id="status">Wybierz folder ze zdjęciami.</span><span id="selinfo"></span></div>
+<div id="netwarn" class="warn" hidden>
+  ⚠ Folder jest na dysku sieciowym. Zapis jest zablokowany — skopiuj folder na dysk lokalny, popraw, a potem skopiuj z powrotem
+  (słabe dyski sieciowe źle znoszą przepisywanie całych plików przez SMB).
+  <label class="chk"><input id="allowNet" type="checkbox"> rozumiem ryzyko, pozwól zapisywać</label>
+</div>
+<div id="leftovers" class="warn" hidden>
+  ⚠ <span id="leftoversText"></span>
+  <button id="leftoversDel">Napraw</button>
+</div>
+<main>
+  <section id="gridwrap" tabindex="0"><div id="grid"></div><div id="empty" class="empty">Brak plików do pokazania.</div></section>
+  <aside id="panel">
+    <nav id="tabs">
+      <button data-tab="info" class="active">Szczegóły</button>
+      <button data-tab="date">Data</button>
+      <button data-tab="geo">Miejsce</button>
+      <button data-tab="rot">Obrót</button>
+      <button data-tab="anom">Anomalie</button>
+      <button data-tab="hist">Historia</button>
+    </nav>
+
+    <div class="tab active" id="tab-info"><div id="info"></div></div>
+
+    <div class="tab" id="tab-date">
+      <div id="dateSummary" class="summary"></div>
+      <fieldset>
+        <legend>Przesuń datę</legend>
+        <div class="row">
+          <select id="shSign"><option value="1">+ później</option><option value="-1">− wcześniej</option></select>
+        </div>
+        <div class="row nums">
+          <label><input id="shD" type="number" min="0" value="0"> dni</label>
+          <label><input id="shH" type="number" min="0" value="0"> godz</label>
+          <label><input id="shM" type="number" min="0" value="0"> min</label>
+          <label><input id="shS" type="number" min="0" value="0"> s</label>
+        </div>
+        <button id="shPreview" class="primary">Podgląd przesunięcia…</button>
+      </fieldset>
+      <fieldset>
+        <legend>Ustaw datę</legend>
+        <input id="setDate" type="datetime-local" step="1">
+        <label class="radio"><input type="radio" name="setMode" value="relative" checked> aktywnemu tę datę, pozostałym zaznaczonym tę samą różnicę <small>(synchronizacja zegara aparatu)</small></label>
+        <label class="radio"><input type="radio" name="setMode" value="same"> wszystkim zaznaczonym dokładnie tę datę</label>
+        <label class="radio"><input type="radio" name="setMode" value="sequence"> kolejno (wg widoku) od tej daty co <input id="seqStep" type="number" min="0" value="60" class="w60"> s <small>(skany, stare zdjęcia)</small></label>
+        <button id="setPreview" class="primary">Podgląd ustawienia…</button>
+      </fieldset>
+      <fieldset>
+        <legend>Data z nazwy pliku</legend>
+        <p class="hint">IMG_20230512_143000, VID-20230512-WA0001, Screenshot_2023-05-12-14-30-05… Gdy nazwa ma tylko dzień — godzina zostaje.</p>
+        <button id="fnPreview">Podgląd dat z nazw…</button>
+      </fieldset>
+      <p class="hint">Immich bierze datę kolejno z: DateTimeOriginal → CreationDate (iPhone) → CreateDate → MediaCreateDate → data pliku.
+        FotoFix przesuwa wszystkie te pola naraz, więc zostają spójne. Daty QuickTime w filmach są w UTC — przeliczane automatycznie.</p>
+    </div>
+
+    <div class="tab" id="tab-geo">
+      <div id="map"></div>
+      <p class="hint">Kliknij mapę, żeby ustawić lokalizację zaznaczonych. Kropki: szare — pliki z GPS, niebieskie — zaznaczone, czerwona — aktywny.</p>
+      <div id="geoFocus" class="summary"></div>
+      <h4>Najbliższe w czasie z lokalizacją</h4>
+      <div id="neighbors" class="neighbors"></div>
+      <fieldset>
+        <legend>Wklej współrzędne</legend>
+        <div class="row"><input id="coords" type="text" placeholder="50.0614, 19.9366 (np. z Google Maps)"><button id="coordsSet">Ustaw…</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>Uzupełnij brakujące z sąsiadów</legend>
+        <div class="row">maks. odstęp <input id="fillGap" type="number" min="1" value="60" class="w60"> min</div>
+        <label class="chk"><input id="fillInterp" type="checkbox" checked> uśredniaj między sąsiadem przed i po (gdy obaj w zasięgu)</label>
+        <div class="row">
+          <button id="fillSel">Dla zaznaczonych…</button>
+          <button id="fillAll" class="primary">Dla wszystkich bez GPS…</button>
+        </div>
+      </fieldset>
+      <button id="gpsClear" class="danger">Usuń lokalizację zaznaczonych…</button>
+    </div>
+
+    <div class="tab" id="tab-rot">
+      <fieldset>
+        <legend>Obróć zaznaczone</legend>
+        <div class="row">
+          <button data-rot="270">↺ 90° w lewo</button>
+          <button data-rot="90">↻ 90° w prawo</button>
+          <button data-rot="180">180°</button>
+        </div>
+        <p class="hint">Obrót zmienia tylko znacznik orientacji (EXIF Orientation, w filmach Rotation) — piksele nietknięte, bez utraty jakości. HEIC nieobsługiwane.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Inteligentne wykrywanie (AI)</legend>
+        <div class="row">
+          <button id="rotSel">Sprawdź zaznaczone</button>
+          <button id="rotAll" class="primary">Sprawdź wszystkie zdjęcia</button>
+        </div>
+        <div id="rotProgress" class="hint"></div>
+        <div class="row">próg pewności <input id="rotThr" type="range" min="40" max="95" value="75"> <span id="rotThrV">75%</span></div>
+      </fieldset>
+      <div id="rotList" class="rotlist"></div>
+      <button id="rotApply" class="primary" hidden>Zastosuj zaznaczone sugestie…</button>
+    </div>
+
+    <div class="tab" id="tab-anom">
+      <p class="hint">Szuka podejrzanych dat w całym wczytanym folderze: zegar aparatu przesunięty względem GPS albo telefonów,
+        rok niezgodny z nazwą folderu, daty po resecie zegara, pliki odstające od reszty, niezgodność z nazwą pliku,
+        cofająca się data przy rosnącej numeracji. Niczego nie zmienia — poprawiasz ręcznie w zakładce Data.</p>
+      <button id="anomRun" class="primary">Szukaj anomalii</button>
+      <div id="anomList" class="anomlist"></div>
+    </div>
+
+    <div class="tab" id="tab-hist">
+      <p class="hint">Każdy zapis trafia do dziennika (%LOCALAPPDATA%\FotoFix). Cofnięcie przywraca poprzednie wartości tagów.</p>
+      <div id="journal"></div>
+      <p class="hint"><b>Immich:</b> zapis zmienia datę modyfikacji pliku, więc skan biblioteki zewnętrznej wczyta nowe metadane.
+        Nie zmieniaj nazw ani położenia plików — Immich straci albumy i twarze.</p>
+      <p class="hint" id="cacheInfo"></p>
+      <button id="clearCache">Wyczyść pamięć miniatur</button>
+    </div>
+  </aside>
+</main>
+
+<dialog id="dlg">
+  <h3 id="dlgTitle">Podgląd zmian</h3>
+  <div id="dlgBody"></div>
+  <div id="dlgProgress" hidden>
+    <div class="bar"><div id="dlgBar"></div></div>
+    <p id="dlgProgText"></p>
+    <p class="hint">Nie zamykaj okna FotoFix do końca zapisu. Przerwany plik zostaje nietknięty
+      (zostaje po nim tylko plik <code>_exiftool_tmp</code>), a dziennik zapisuje się po każdym pliku.</p>
+  </div>
+  <div id="dlgOpts">
+    <p id="dlgEstimate" class="hint"></p>
+    <label class="chk"><input id="fileDates" type="checkbox"> ustaw też datę pliku (modyfikacji i utworzenia w Eksploratorze) na datę z metadanych</label>
+  </div>
+  <div class="dlgbtns">
+    <button id="dlgCancel">Anuluj</button>
+    <button id="dlgOk" class="primary">Zapisz</button>
+  </div>
+</dialog>
+
+<div id="viewer" hidden>
+  <div class="vbar"><span id="vName"></span><span><button id="vPrev">◀</button><button id="vNext">▶</button><button id="vClose">✕</button></span></div>
+  <div id="vStage"></div>
+</div>
+<div id="toast" hidden></div>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
