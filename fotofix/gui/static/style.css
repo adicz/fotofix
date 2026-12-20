@@ -92,12 +92,13 @@ table.kv td:first-child { color: var(--muted); white-space: nowrap; word-break: 
 
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); width: min(1000px, 94vw); max-height: 86vh; padding: 14px 16px; }
 dialog::backdrop { background: #0006; }
-#dlgBody { overflow: auto; max-height: 56vh; }
+#dlgBody { overflow: auto; max-height: 46vh; }
 #dlgOpts { margin-top: 8px; }
 .bar { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
 #dlgBar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 #dlgProgText { font-weight: 600; }
-.dlgbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.dlgbtns { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: -14px; margin: 0 0 -14px;
+  padding: 10px 0 14px; background: var(--panel); }
 table.diff { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.diff th, table.diff td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
 table.diff td.f { font-weight: 600; }
@@ -121,3 +122,14 @@ table.diff tr.note td { color: var(--muted); font-style: italic; }
 .anom.medium { border-left-color: var(--warn); }
 .anom .sev { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .anom .row { flex-wrap: wrap; }
+
+.ctx { position: fixed; z-index: 2500; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px #0004; padding: 4px; min-width: 230px; }
+.ctx button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0; text-align: left; padding: 5px 10px; }
+.ctx button:hover:not(:disabled) { background: var(--accent-bg); }
+.ctx button:disabled { color: var(--muted); cursor: default; }
+.ctx kbd { color: var(--muted); font: inherit; font-size: 11px; }
+.ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.clipsrc { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.clipsrc img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; }
+.clipsrc small { color: var(--muted); }

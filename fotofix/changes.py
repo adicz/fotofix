@@ -7,8 +7,8 @@ import os
 import re
 import threading
 
-from . import dates
-from .media import compose_orientation
+from . import dates, mp4
+from .media import FILE_DATE_TAGS, compose_orientation
 
 
 class OpError(Exception):
@@ -66,6 +66,55 @@ def rotate_changes(item: dict, add_cw: int) -> list:
     return [{"tag": "IFD0:Orientation", "before": None if before is None else str(before), "after": str(after)}]
 
 
+def file_date_changes(item: dict, target_naive: int) -> list:
+    """Format tylko do odczytu: zamiast metadanych data modyfikacji i utworzenia pliku — Immich bierze ją,
+    gdy plik nie ma daty w metadanych."""
+    after = dates.exif_date_with_offset(dates.naive_local_to_epoch(target_naive))
+    cur = item.get("fileDates") or {}
+    return [{"tag": t, "before": cur.get(t), "after": after} for t in FILE_DATE_TAGS
+            if (cur.get(t) or "")[:19] != after[:19]]
+
+
+def only_file_dates(changes: list) -> bool:
+    return bool(changes) and all(c["tag"] in FILE_DATE_TAGS for c in changes)
+
+
+DATE_OPS = {"shift", "set", "filename", "gpsTime"}
+RO_NOTE = "format tylko do odczytu — zmieniam datę pliku (Immich jej używa, gdy w pliku nie ma daty)"
+
+
+_gps_cache: dict[tuple, dict | None] = {}
+
+
+def gps_time(item: dict, items: list[dict]) -> tuple[int | None, str | None]:
+    """Czas z satelitów GPS → (ms UTC, uwaga). Zdjęcia: EXIF; filmy GoPro: ścieżka GPMF (początek nagrania);
+    plik bez GPS (np. GPR): zdjęcie o tej samej nazwie i tej samej godzinie na zegarze aparatu."""
+    if item.get("gpsUtc") is not None:
+        return item["gpsUtc"], None
+    if item["kind"] == "video":
+        if item["ext"] not in ("mp4", "mov", "m4v"):
+            return None, "brak czasu GPS w pliku"
+        key = (item["path"], item["size"], item["mtimeMs"])
+        if key not in _gps_cache:
+            try:
+                _gps_cache[key] = mp4.gps_start(item["path"])
+            except mp4.Mp4Error as exc:
+                return None, f"nie udało się odczytać GPS: {exc}"
+            except OSError as exc:
+                return None, f"nie udało się odczytać pliku: {exc}"
+        g = _gps_cache[key]
+        if not g:
+            return None, "brak czasu GPS w pliku"
+        return g["ts"], None if g["fix"] else "kamera nie miała wtedy pozycji GPS — godzina mniej pewna, sprawdź"
+    stem = os.path.splitext(item["path"])[0].lower()
+    m = item.get("main")
+    for o in items:
+        if o is not item and o.get("gpsUtc") is not None and os.path.splitext(o["path"])[0].lower() == stem \
+                and m and o.get("main") and abs(o["main"]["local"] - m["local"]) <= 2000:
+            return o["gpsUtc"], f"czas GPS z {o['name']}"
+    return None, "brak czasu GPS w pliku"
+
+
 def _f(v, default=0.0) -> float:
     try:
         return float(v)
@@ -78,16 +127,23 @@ def build(op: dict, items: list[dict]) -> list[dict]:
     by_id = {i["id"]: i for i in items}
     sel = [by_id[i] for i in (op.get("ids") or []) if i in by_id]
     res = []
+    t = op.get("type")
 
-    def add(item, changes, note=None):
+    def add(item, changes, note=None, target=None):
+        if not item["writable"] and t in DATE_OPS:
+            m = item.get("main")
+            if m and not m["fromFile"]:
+                changes, note = [], f"format tylko do odczytu, a data w metadanych ({m['tag']}) ma pierwszeństwo"
+            elif target is not None:
+                changes, note = file_date_changes(item, target), RO_NOTE
         res.append({"item": item, "changes": changes, "note": note})
 
-    t = op.get("type")
     if t == "shift":
         s = round(_f(op.get("seconds")))
         for it in sel:
             from_file = bool(it.get("main") and it["main"]["fromFile"])
-            add(it, dates.shift_changes(it, s), "brak daty w metadanych — nic do przesunięcia" if from_file else None)
+            add(it, dates.shift_changes(it, s), "brak daty w metadanych — nic do przesunięcia" if from_file else None,
+                it["main"]["local"] + s * 1000 if it.get("main") else None)
     elif t == "set":
         target = dates.parse_input(op.get("target"))
         if target is None:
@@ -100,16 +156,17 @@ def build(op: dict, items: list[dict]) -> list[dict]:
                 raise OpError("Plik wzorcowy nie ma daty w metadanych")
             s = round((target - ref["main"]["local"]) / 1000)
             for it in sel:
-                add(it, dates.shift_changes(it, s))
+                add(it, dates.shift_changes(it, s), None, it["main"]["local"] + s * 1000 if it.get("main") else None)
         elif mode == "sequence":
             step = max(0.0, _f(op.get("step")))
             order = op.get("order") or []
             pos = {v: k for k, v in enumerate(order)}
             for i, it in enumerate(sorted(sel, key=lambda x: pos.get(x["id"], -1))):
-                add(it, dates.set_changes(it, target + round(i * step * 1000)))
+                tg = target + round(i * step * 1000)
+                add(it, dates.set_changes(it, tg), None, tg)
         else:
             for it in sel:
-                add(it, dates.set_changes(it, target))
+                add(it, dates.set_changes(it, target), None, target)
     elif t == "filename":
         for it in sel:
             cur = it["main"]["local"] if it.get("main") and not it["main"]["fromFile"] else None
@@ -117,7 +174,16 @@ def build(op: dict, items: list[dict]) -> list[dict]:
             if not f:
                 add(it, [], "nazwa nie zawiera daty")
                 continue
-            add(it, dates.set_changes(it, f["naive"]), None if f["withTime"] else "z nazwy tylko data — godzina bez zmian")
+            add(it, dates.set_changes(it, f["naive"]), None if f["withTime"] else "z nazwy tylko data — godzina bez zmian",
+                f["naive"])
+    elif t == "gpsTime":
+        for it in sel:
+            ts, note = gps_time(it, items)
+            if ts is None:
+                add(it, [], note)
+                continue
+            naive = dates.epoch_to_naive_local(ts // 1000 * 1000)
+            add(it, dates.set_changes(it, naive), note, naive)
     elif t == "gps":
         # assignments: [{id, lat, lon, alt}] albo wspólne op.gps dla ids
         lst = op.get("assignments") or [{"id": it["id"], **(op.get("gps") or {})} for it in sel]
@@ -144,7 +210,7 @@ def build(op: dict, items: list[dict]) -> list[dict]:
     else:
         raise OpError(f"Nieznana operacja {t}")
     for r in res:
-        if not r["item"]["writable"] and r["changes"]:
+        if not r["item"]["writable"] and r["changes"] and not only_file_dates(r["changes"]):
             r["note"], r["changes"] = "format tylko do odczytu (exiftool nie zapisze)", []
     return res
 
@@ -161,6 +227,29 @@ def write_file(exif, file: str, changes: list) -> None:
     if "1 image files updated" not in stdout:
         lines = [ln for ln in (stderr or stdout).strip().splitlines() if not ln.startswith("Warning: [minor]")]
         raise OpError(" ".join(lines) or "brak zmian")
+
+
+def can_write_fast(item: dict, changes: list) -> bool:
+    return mp4.can_edit(item["ext"], changes)
+
+
+def write_fast(file: str, changes: list) -> None:
+    """Same daty w nagłówku filmu, bez przepisywania obrazu i dźwięku."""
+    try:
+        mp4.edit_dates(file, changes)
+    except mp4.Mp4Error as exc:
+        raise OpError(f"szybki zapis niemożliwy: {exc} — wybierz przepisanie całego pliku") from exc
+
+
+def verify(exif, file: str, changes: list) -> str | None:
+    """Kontrola po szybkim zapisie: czy exiftool widzi dokładnie te daty."""
+    rec = (exif.read_json([file], ["-time:all"]) or [{}])[0]
+    for c in changes:
+        got, want = rec.get(c["tag"]), c.get("after")
+        empty = got is None or dates.is_zero(got)
+        if not (empty if want is None or dates.is_zero(want) else got == want):
+            return f"kontrola po zapisie: {c['tag']} ma wartość {got} zamiast {want}"
+    return None
 
 
 class Journal:

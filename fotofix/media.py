@@ -8,13 +8,15 @@ import re
 from . import dates
 
 IMAGE_EXT = {"jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "heif", "avif", "gif", "bmp",
-             "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf"}
+             "dng", "gpr", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf"}
 VIDEO_EXT = {"mp4", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "mts", "m2ts", "wmv", "mpg", "mpeg"}
 # Formaty, do których exiftool potrafi zapisać metadane
 WRITABLE_EXT = {"jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "heif", "avif",
-                "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "mp4", "mov", "m4v", "3gp", "3g2"}
+                "dng", "gpr", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "mp4", "mov", "m4v", "3gp", "3g2"}
 # Obrót przez tag Orientation (HEIC trzyma obrót w kontenerze — pomijamy)
-ORIENT_EXT = {"jpg", "jpeg", "png", "tif", "tiff", "webp", "dng", "cr2", "nef", "arw", "orf", "rw2", "raf"}
+ORIENT_EXT = {"jpg", "jpeg", "png", "tif", "tiff", "webp", "dng", "gpr", "cr2", "nef", "arw", "orf", "rw2", "raf"}
+# daty systemu plików — jedyne, które da się ustawić w formatach tylko do odczytu
+FILE_DATE_TAGS = ("System:FileModifyDate", "System:FileCreateDate")
 SKIP_DIRS = re.compile(r"^(\.|@eaDir$|#recycle$|\$RECYCLE\.BIN$|System Volume Information$)", re.I)
 
 READ_TAGS = ["-time:all", "-gps:all", "-GPSCoordinates", "-Composite:GPSLatitude", "-Composite:GPSLongitude",
@@ -120,6 +122,7 @@ def build_item(file: str, rec: dict | None, root: str, id_: int) -> dict:
         "orientable": (x in WRITABLE_EXT) if kind == "video" else (x in ORIENT_EXT),
         "dates": date_tags,
         "offsets": dates.extract_offset_tags(rec),
+        "fileDates": {k: str(rec[k]) for k in FILE_DATE_TAGS if rec.get(k)},
         "main": main,
         "gps": gps,
         "gpsTags": gps_tags,

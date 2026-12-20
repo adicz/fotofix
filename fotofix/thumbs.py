@@ -90,6 +90,12 @@ class Thumbs:
                     os.unlink(tmp)
                 except OSError:
                     pass
+        # RAW bez podglądu w środku (np. GPR z GoPro): obraz z JPG o tej samej nazwie obok
+        jpg = os.path.splitext(item["path"])[0] + ".jpg"
+        if item["ext"] != "jpg" and os.path.exists(jpg):
+            with Image.open(jpg) as img:
+                img.draft("RGB", (size, size))
+                return _jpeg(ImageOps.exif_transpose(img), size)
         return self.ffmpeg_image(item["path"], size)
 
     @staticmethod

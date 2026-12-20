@@ -58,6 +58,16 @@ class Changes(unittest.TestCase):
         self.assertEqual(res[0]["changes"][0]["after"], "3")
         self.assertEqual(res[1]["changes"], [])
 
+    def test_readonly_gets_file_dates(self):
+        mpg = item(1, {"System:FileModifyDate": "2026:10:17 16:00:00+02:00"}, "MOV06524.MPG")
+        avi = item(2, {"QuickTime:CreateDate": "2015:06:01 10:00:00"}, "film.avi")
+        res = changes.build({"type": "set", "ids": [1, 2], "target": "2007-10-20T15:30:00", "mode": "same"}, [mpg, avi])
+        self.assertEqual([c["tag"] for c in res[0]["changes"]], ["System:FileModifyDate", "System:FileCreateDate"])
+        self.assertTrue(res[0]["changes"][0]["after"].startswith("2007:10:20 15:30:00"))
+        self.assertEqual(res[1]["changes"], [])  # data w metadanych wygrywa z datą pliku — nie udajemy poprawki
+        res = changes.build({"type": "gps", "ids": [1], "gps": {"lat": 50, "lon": 19}}, [mpg])
+        self.assertEqual(res[0]["changes"], [])
+
     def test_gps(self):
         it = item(1, {})
         ch = {c["tag"]: c["after"] for c in changes.gps_changes(it, {"lat": -33.9, "lon": 151.2, "alt": 12.34})}

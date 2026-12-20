@@ -27,6 +27,7 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=ut
         ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json",
         ".ico": "image/x-icon"}
 VIDEO_MIME = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "3gp": "video/3gpp", "webm": "video/webm"}
+FAST_SIZE = 2_000_000  # tyle mniej więcej zapisuje szybka zmiana nagłówka (do paska postępu)
 LOCAL_RE = re.compile(r"^(127\.0\.0\.1|localhost):\d+$")
 ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost):\d+$")
 
@@ -225,15 +226,24 @@ class App:
                     prev_mtime = 0
                 try:
                     self.release_file(t["path"])
-                    changes.write_file(self.exif, t["path"], t["changes"])
-                    entry["files"].append({"path": t["path"], "changes": t["changes"]})
+                    rec = {"path": t["path"], "changes": t["changes"]}
+                    if t.get("fast"):
+                        changes.write_fast(t["path"], t["changes"])
+                        rec["fast"] = True
+                    else:
+                        changes.write_file(self.exif, t["path"], t["changes"])
+                    entry["files"].append(rec)
                     # dziennik po każdym pliku — przerwanie w połowie nie gubi możliwości cofnięcia
                     if len(entry["files"]) == 1:
                         self.journal.add(entry)
                     else:
                         self.journal.save()
                     job["written"] += 1
-                    if file_dates:
+                    if t.get("fast"):
+                        w = changes.verify(self.exif, t["path"], t["changes"])
+                        if w:
+                            job["warnings"].append({"name": t["name"], "warning": w})
+                    if file_dates and not changes.only_file_dates(t["changes"]):
                         try:
                             w = self.set_file_dates(t["path"], prev_mtime)
                         except Exception as exc:
@@ -518,21 +528,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post_preview(self, b):
         built = changes.build(b.get("op") or {}, self.app.items)
+        todo = [r for r in built if r["changes"] and not changes.only_file_dates(r["changes"])]
+        fast = [r for r in todo if changes.can_write_fast(r["item"], r["changes"])]
         return {"files": [{"id": r["item"]["id"], "name": r["item"]["rel"], "note": r["note"], "changes": r["changes"]}
                           for r in built],
                 "network": self.app.network,
                 # exiftool zapisuje plik od nowa — tyle danych trzeba przepisać
-                "bytes": sum(r["item"]["size"] for r in built if r["changes"])}
+                "bytes": sum(r["item"]["size"] for r in todo),
+                # filmy, w których zmieniają się same daty — wystarczy nagłówek
+                "fastCount": len(fast), "fastBytes": sum(r["item"]["size"] for r in fast)}
 
     def api_post_apply(self, b):
         a = self.app
-        if a.network and not b.get("allowNetwork"):
-            raise ApiError("Folder jest na dysku sieciowym — zapis zablokowany (najpierw skopiuj lokalnie)")
         op = b.get("op") or {}
-        built = [r for r in changes.build(op, a.items) if r["changes"]]
-        a.start_job(b.get("label") or op.get("type") or "zmiana",
-                    [{"path": r["item"]["path"], "name": r["item"]["rel"], "size": r["item"]["size"],
-                      "changes": r["changes"]} for r in built], file_dates=bool(b.get("fileDates")))
+        tasks = []
+        for r in changes.build(op, a.items):
+            if not r["changes"]:
+                continue
+            it = r["item"]
+            fast = bool(b.get("fast")) and changes.can_write_fast(it, r["changes"])
+            tasks.append({"path": it["path"], "name": it["rel"], "changes": r["changes"], "fast": fast,
+                          "size": min(it["size"], FAST_SIZE) if fast else it["size"]})
+        a.start_job(b.get("label") or op.get("type") or "zmiana", tasks, file_dates=bool(b.get("fileDates")))
         return {"ok": True}
 
     def api_get_job(self, b):
@@ -552,12 +569,13 @@ class Handler(BaseHTTPRequestHandler):
         e = a.journal.get(b.get("id"))
         if not e or e.get("undone"):
             raise ApiError("Nie ma czego cofać")
-        if is_network_path(e.get("folder") or "") and not b.get("allowNetwork"):
-            raise ApiError("Folder jest na dysku sieciowym — zaznacz „rozumiem ryzyko”, żeby cofnąć")
         tasks = []
         for f in e["files"]:
             it = next((i for i in a.items if i["path"] == f["path"]), None)
-            tasks.append({"path": f["path"], "name": os.path.basename(f["path"]), "size": it["size"] if it else 0,
+            size = it["size"] if it else 0
+            fast = bool(f.get("fast"))  # cofamy tak samo, jak było zapisane
+            tasks.append({"path": f["path"], "name": os.path.basename(f["path"]), "fast": fast,
+                          "size": min(size, FAST_SIZE) if fast else size,
                           "changes": [{"tag": c["tag"], "before": c["after"], "after": c["before"]} for c in f["changes"]]})
         a.start_job(f"Cofnięcie: {e['label']}", tasks, file_dates=bool(b.get("fileDates")), undo_of=e["id"])
         return {"ok": True}

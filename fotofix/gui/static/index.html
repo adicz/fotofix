@@ -37,9 +37,8 @@
 </header>
 <div id="statusbar"><span id="status">Wybierz folder ze zdjęciami.</span><span id="selinfo"></span></div>
 <div id="netwarn" class="warn" hidden>
-  ⚠ Folder jest na dysku sieciowym. Zapis jest zablokowany — skopiuj folder na dysk lokalny, popraw, a potem skopiuj z powrotem
-  (słabe dyski sieciowe źle znoszą przepisywanie całych plików przez SMB).
-  <label class="chk"><input id="allowNet" type="checkbox"> rozumiem ryzyko, pozwól zapisywać</label>
+  ⚠ Pracujesz na dysku sieciowym. Zapis działa, ale exiftool przepisuje każdy plik w całości przez sieć — będzie wolniej,
+  a słaby NAS może się przy dużych partiach przyciąć. Bezpieczniej: skopiuj folder na dysk lokalny, popraw i skopiuj z powrotem.
 </div>
 <div id="leftovers" class="warn" hidden>
   ⚠ <span id="leftoversText"></span>
@@ -61,6 +60,16 @@
 
     <div class="tab" id="tab-date">
       <div id="dateSummary" class="summary"></div>
+      <fieldset id="clip">
+        <legend>Kopiuj datę z innego pliku</legend>
+        <p class="hint" id="clipEmpty">Prawy klik na miniaturze → <b>Kopiuj datę</b> (albo Ctrl+C), potem zaznacz pliki docelowe
+          i prawy klik → <b>Wklej datę</b> (Ctrl+V).</p>
+        <div id="clipFull" hidden>
+          <div class="clipsrc"><img id="clipImg" alt=""><div><b id="clipDate"></b><br><small id="clipName"></small></div></div>
+          <label class="chk"><input id="clipSeq" type="checkbox" checked> kilka plików: zachowaj ich kolejność (+1 s na plik)</label>
+          <div class="row"><button id="clipPaste" class="primary">Wklej na zaznaczone…</button><button id="clipClear">Wyczyść</button></div>
+        </div>
+      </fieldset>
       <fieldset>
         <legend>Przesuń datę</legend>
         <div class="row">
@@ -81,6 +90,12 @@
         <label class="radio"><input type="radio" name="setMode" value="same"> wszystkim zaznaczonym dokładnie tę datę</label>
         <label class="radio"><input type="radio" name="setMode" value="sequence"> kolejno (wg widoku) od tej daty co <input id="seqStep" type="number" min="0" value="60" class="w60"> s <small>(skany, stare zdjęcia)</small></label>
         <button id="setPreview" class="primary">Podgląd ustawienia…</button>
+      </fieldset>
+      <fieldset>
+        <legend>Data z GPS</legend>
+        <p class="hint">Satelity podają dokładny czas, więc pomaga, gdy zegar aparatu był źle ustawiony. Działa dla zdjęć z GPS,
+          filmów GoPro i plików RAW/GPR, które mają obok zdjęcie o tej samej nazwie. Godzina w strefie tego komputera.</p>
+        <button id="gtPreview">Podgląd dat z GPS…</button>
       </fieldset>
       <fieldset>
         <legend>Data z nazwy pliku</legend>
@@ -161,10 +176,17 @@
   <div id="dlgProgress" hidden>
     <div class="bar"><div id="dlgBar"></div></div>
     <p id="dlgProgText"></p>
-    <p class="hint">Nie zamykaj okna FotoFix do końca zapisu. Przerwany plik zostaje nietknięty
-      (zostaje po nim tylko plik <code>_exiftool_tmp</code>), a dziennik zapisuje się po każdym pliku.</p>
+    <p class="hint">Nie zamykaj okna FotoFix do końca zapisu. Przerwany zapis nie psuje pliku
+      (po przepisywaniu może zostać plik <code>_exiftool_tmp</code>), a dziennik zapisuje się po każdym pliku.</p>
   </div>
   <div id="dlgOpts">
+    <fieldset id="dlgMode" hidden>
+      <legend id="dlgModeTitle"></legend>
+      <label class="radio"><input type="radio" name="wmode" value="fast"> <span><b>szybko</b> — tylko nagłówek pliku (do kilku MB);
+        obraz i dźwięk zostają nietknięte, zmiana idzie od razu do oryginału</span></label>
+      <label class="radio"><input type="radio" name="wmode" value="full"> <span><b>przepisz cały plik</b> (exiftool) — powstaje nowy plik
+        i dopiero gotowy zastępuje stary; przy dużych filmach wolno</span></label>
+    </fieldset>
     <p id="dlgEstimate" class="hint"></p>
     <label class="chk"><input id="fileDates" type="checkbox"> ustaw też datę pliku (modyfikacji i utworzenia w Eksploratorze) na datę z metadanych</label>
   </div>
@@ -178,6 +200,7 @@
   <div class="vbar"><span id="vName"></span><span><button id="vPrev">◀</button><button id="vNext">▶</button><button id="vClose">✕</button></span></div>
   <div id="vStage"></div>
 </div>
+<div id="ctx" class="ctx" hidden></div>
 <div id="toast" hidden></div>
 
 <script src="/vendor/leaflet/leaflet.js"></script>

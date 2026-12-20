@@ -7,6 +7,7 @@ const S = {
   items: [], byId: new Map(), view: [], sel: new Set(), focus: null, anchor: null,
   rot: {}, network: false, tab: 'info', map: null, layer: null,
   anom: null, anomIds: new Set(),
+  clipDate: null, clipGps: null, // „schowek” kopiuj → wklej (id pliku źródłowego)
 };
 
 // --- API ---------------------------------------------------------------------------------
@@ -105,7 +106,7 @@ function tileHtml(it) {
   if (S.anomIds.has(it.id)) b.push('<span class="b anom" title="Podejrzana data — zakładka Anomalie">⚠ data</span>');
   const r = S.rot[it.id];
   if (r?.fixCW) b.push(`<span class="b rot" title="Sugerowany obrót">↻${r.fixCW}° ${Math.round(r.conf * 100)}%</span>`);
-  if (!it.writable) b.push('<span class="b ro" title="Format tylko do odczytu">RO</span>');
+  if (!it.writable) b.push('<span class="b ro" title="Tylko do odczytu: exiftool nie zapisuje metadanych w tym formacie (AVI, MKV, MTS, WMV, MPG…). Datę FotoFix ustawi tu jako datę pliku (Immich jej używa, gdy w pliku nie ma daty); lokalizacji i obrotu nie zapisze.">tylko odczyt</span>');
   const time = it.main ? fmtDate(it.main.display).slice(11, 16) : '';
   const cls = `tile${S.sel.has(it.id) ? ' sel' : ''}${S.focus === it.id ? ' focus' : ''}`;
   return `<div class="${cls}" data-id="${it.id}" title="${esc(it.rel)}"><div class="img"><img loading="lazy" src="${thumbUrl(it)}" alt=""></div>` +
@@ -185,6 +186,10 @@ $('#gridwrap').addEventListener('keydown', (e) => {
     e.preventDefault();
     S.view.forEach((i) => S.sel.add(i.id));
     updateSelClasses(); updatePanel();
+  } else if ((e.key === 'c' || e.key === 'C') && (e.ctrlKey || e.metaKey) && S.focus != null) {
+    e.preventDefault(); copyDate(S.focus);
+  } else if ((e.key === 'v' || e.key === 'V') && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault(); pasteDate();
   } else if (e.key === 'Escape') {
     S.sel.clear(); updateSelClasses(); updatePanel();
   } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.view.length) {
@@ -281,7 +286,7 @@ function renderInfo() {
     ['Data główna', it.main ? `${fmtDate(it.main.display)} <small>(${esc(it.main.tag)})</small>` : '—'],
     ['Lokalizacja', it.gps ? `${it.gps.lat.toFixed(6)}, ${it.gps.lon.toFixed(6)}${it.gps.alt != null ? ` · ${Math.round(it.gps.alt)} m` : ''}` : 'brak'],
     [it.kind === 'video' ? 'Rotation' : 'Orientation', esc(it.kind === 'video' ? (it.rotation ?? '—') : (it.orientation ?? '—'))],
-    ['Zapis', it.writable ? 'tak' : 'nie (format tylko do odczytu)'],
+    ['Zapis', it.writable ? 'tak' : 'tylko data pliku — exiftool nie zapisuje metadanych w tym formacie'],
   ];
   const dateRows = Object.entries(it.dates).map(([k, v]) => [esc(k), esc(v)]);
   $('#info').innerHTML = `<img class="infoimg" src="${thumbUrl(it)}" alt="" id="infoImg">
@@ -295,6 +300,7 @@ function renderInfo() {
 
 // --- daty ---------------------------------------------------------------------------------
 function renderDate() {
+  renderClip();
   const sel = selected();
   const it = S.byId.get(S.focus);
   if (!sel.length) { $('#dateSummary').innerHTML = 'Zaznacz pliki do zmiany daty.'; return; }
@@ -317,6 +323,104 @@ $('#setPreview').onclick = () => {
   const op = { type: 'set', ids: [...S.sel], target, mode, refId: S.focus, step: +$('#seqStep').value, order: S.view.map((i) => i.id) };
   if (mode === 'relative' && !S.sel.has(S.focus)) return toast('Aktywny plik musi być zaznaczony.');
   previewOp(op, mode === 'relative' ? 'Synchronizacja dat względem aktywnego' : mode === 'sequence' ? 'Daty kolejno' : 'Ustawienie daty');
+};
+// --- kopiuj / wklej datę i lokalizację ------------------------------------------------------
+function copyDate(id) {
+  const it = S.byId.get(id);
+  if (!it) return;
+  if (!hasDate(it)) return toast(`${it.name} nie ma daty w metadanych — nie ma czego kopiować.`);
+  S.clipDate = id;
+  renderClip();
+  toast(`Skopiowano datę ${fmtDate(it.main.display)} — zaznacz pliki docelowe i wklej (prawy klik albo Ctrl+V).`, 5000);
+}
+function pasteDate() {
+  const src = S.byId.get(S.clipDate);
+  if (!src) return toast('Najpierw skopiuj datę (prawy klik na miniaturze → Kopiuj datę).');
+  const ids = [...S.sel].filter((id) => id !== src.id);
+  if (!ids.length) return toast('Zaznacz pliki, na które wkleić datę.');
+  const seq = ids.length > 1 && $('#clipSeq').checked;
+  const op = { type: 'set', ids, target: fmtDate(src.main.display).replace(' ', 'T'), mode: seq ? 'sequence' : 'same', step: 1, order: S.view.map((i) => i.id) };
+  previewOp(op, `Data z ${src.name}`);
+}
+function copyGps(id) {
+  const it = S.byId.get(id);
+  if (!it?.gps) return toast('Ten plik nie ma lokalizacji.');
+  S.clipGps = id;
+  toast(`Skopiowano lokalizację z ${it.name}.`);
+}
+function pasteGps() {
+  const src = S.byId.get(S.clipGps);
+  if (!src) return;
+  S.sel.delete(src.id); updateSelClasses();
+  setGps(src.gps.lat, src.gps.lon, src.gps.alt, `Lokalizacja z ${src.name}`);
+}
+function renderClip() {
+  const src = S.byId.get(S.clipDate);
+  $('#clipEmpty').hidden = !!src;
+  $('#clipFull').hidden = !src;
+  if (!src) return;
+  $('#clipImg').src = thumbUrl(src);
+  $('#clipDate').textContent = fmtDate(src.main.display);
+  $('#clipName').textContent = src.rel;
+  const n = [...S.sel].filter((id) => id !== src.id).length;
+  $('#clipPaste').textContent = n ? `Wklej na zaznaczone (${n})…` : 'Wklej na zaznaczone…';
+}
+$('#clipPaste').onclick = pasteDate;
+$('#clipClear').onclick = () => { S.clipDate = null; renderClip(); };
+
+function hideCtx() { $('#ctx').hidden = true; }
+$('#grid').addEventListener('contextmenu', (e) => {
+  const t = e.target.closest('.tile');
+  if (!t) return;
+  e.preventDefault();
+  const id = +t.dataset.id;
+  if (!S.sel.has(id)) setFocus(id); // jak w Eksploratorze: prawy klik poza zaznaczeniem zaznacza ten plik
+  const it = S.byId.get(id);
+  const dsrc = S.byId.get(S.clipDate);
+  const gsrc = S.byId.get(S.clipGps);
+  const n = [...S.sel].length;
+  const nd = dsrc ? [...S.sel].filter((x) => x !== dsrc.id).length : 0;
+  const ng = gsrc ? [...S.sel].filter((x) => x !== gsrc.id).length : 0;
+  const m = $('#ctx');
+  m.innerHTML = `
+    <button data-c="copyDate" ${hasDate(it) ? '' : 'disabled'}>Kopiuj datę <kbd>Ctrl+C</kbd></button>
+    <button data-c="pasteDate" ${nd ? '' : 'disabled'} title="${dsrc ? esc(fmtDate(dsrc.main.display) + ' z ' + dsrc.name) : ''}">Wklej datę${dsrc ? ` (${fmtDate(dsrc.main.display).slice(0, 16)}) na ${n === 1 ? 'ten plik' : `zaznaczone (${nd})`}` : ''} <kbd>Ctrl+V</kbd></button>
+    <hr>
+    <button data-c="copyGps" ${it.gps ? '' : 'disabled'}>Kopiuj lokalizację</button>
+    <button data-c="pasteGps" ${ng ? '' : 'disabled'}>Wklej lokalizację${gsrc ? ` na ${n === 1 ? 'ten plik' : `zaznaczone (${ng})`}` : ''}</button>
+    <hr>
+    <button data-c="info">Szczegóły</button>
+    <button data-c="view">Podgląd <kbd>Enter</kbd></button>`;
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, innerWidth - r.width - 4) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - r.height - 4) + 'px';
+  m.dataset.id = id;
+});
+$('#ctx').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-c]');
+  if (!b || b.disabled) return;
+  const id = +$('#ctx').dataset.id;
+  hideCtx();
+  ({
+    copyDate: () => copyDate(id),
+    pasteDate,
+    copyGps: () => copyGps(id),
+    pasteGps,
+    info: () => switchTab('info'),
+    view: () => openViewer(id),
+  })[b.dataset.c]();
+});
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctx')) hideCtx(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); });
+window.addEventListener('blur', hideCtx);
+$('#gridwrap').addEventListener('scroll', hideCtx);
+
+$('#gtPreview').onclick = async () => {
+  const b = $('#gtPreview');
+  b.disabled = true; b.textContent = 'Czytam czas GPS…';
+  try { await previewOp({ type: 'gpsTime', ids: [...S.sel] }, 'Data z GPS'); }
+  finally { b.disabled = false; b.textContent = 'Podgląd dat z GPS…'; }
 };
 $('#fnPreview').onclick = () => previewOp({ type: 'filename', ids: [...S.sel] }, 'Data z nazwy pliku');
 
@@ -531,7 +635,7 @@ $('#journal').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-undo]');
   if (!b || !confirm('Przywrócić poprzednie wartości tagów dla tej operacji?')) return;
   try {
-    await api('/api/undo', { id: b.dataset.undo, allowNetwork: $('#allowNet').checked, fileDates: localStorage.getItem('fileDates') === '1' });
+    await api('/api/undo', { id: b.dataset.undo, fileDates: localStorage.getItem('fileDates') === '1' });
     await followJob();
   } catch (err) { toast(err.message); }
 });
@@ -553,14 +657,25 @@ async function previewOp(op, label) {
     if (f.note) rows.push(`<tr class="note"><td colspan="3">${esc(f.note)}</td></tr>`);
   }
   $('#dlgTitle').textContent = `${label} — ${withCh.length} z ${files.length} plików do zmiany`;
-  $('#dlgBody').innerHTML = (S.network ? '<p class="warn">Folder na dysku sieciowym!</p>' : '') +
+  $('#dlgBody').innerHTML = (S.network ? '<p class="warn">⚠ Folder na dysku sieciowym — zapis przez sieć jest wolniejszy, nie zamykaj okna do końca.</p>' : '') +
     `<table class="diff"><tr><th>Plik</th><th>Tag</th><th>Było</th><th>Będzie</th></tr>${rows.join('')}</table>` +
     (files.length > MAX ? `<p class="hint">…i ${files.length - MAX} kolejnych.</p>` : '');
   // exiftool zapisuje każdy plik od nowa: przez sieć ~3 MB/s (pomiar na starym NAS-ie), lokalnie znacznie szybciej
   const rate = S.network ? 3e6 : 60e6;
-  $('#dlgEstimate').textContent = withCh.length
-    ? `Do przepisania: ${fmtSize(d.bytes)} — szacunkowo ${fmtDuration(d.bytes / rate)}${S.network ? ' (dysk sieciowy, ~3 MB/s)' : ''}.`
-    : '';
+  const isFast = () => d.fastCount > 0 && $('input[name=wmode]:checked').value === 'fast';
+  const estimate = () => {
+    const fast = isFast();
+    const bytes = d.bytes - (fast ? d.fastBytes : 0);
+    const what = [bytes ? `do przepisania ${fmtSize(bytes)}` : '', fast ? `filmy: sam nagłówek (${d.fastCount})` : ''].filter(Boolean).join(', ');
+    $('#dlgEstimate').textContent = what
+      ? `Zapis: ${what} — szacunkowo ${fmtDuration(bytes / rate + (fast ? d.fastCount * 0.5 : 0))}${S.network && bytes ? ' (dysk sieciowy, ~3 MB/s)' : ''}.`
+      : '';
+  };
+  $('#dlgMode').hidden = !d.fastCount;
+  $('#dlgModeTitle').textContent = `Sposób zapisu filmów (${d.fastCount}, ${fmtSize(d.fastBytes)})`;
+  $(`input[name=wmode][value=${localStorage.getItem('wmode') === 'full' ? 'full' : 'fast'}]`).checked = true;
+  $$('input[name=wmode]').forEach((r) => { r.onchange = estimate; });
+  estimate();
   $('#fileDates').checked = localStorage.getItem('fileDates') === '1';
   $('#dlgBody').hidden = false; $('#dlgOpts').hidden = false; $('#dlgProgress').hidden = true;
   $('#dlgCancel').hidden = false;
@@ -572,9 +687,11 @@ async function previewOp(op, label) {
   $('#dlgOk').onclick = async () => {
     const fileDates = $('#fileDates').checked;
     try { localStorage.setItem('fileDates', fileDates ? '1' : '0'); } catch {}
+    const fast = isFast();
+    if (d.fastCount) try { localStorage.setItem('wmode', fast ? 'fast' : 'full'); } catch {}
     $('#dlgOk').disabled = true;
     try {
-      await api('/api/apply', { op, label, allowNetwork: $('#allowNet').checked, fileDates });
+      await api('/api/apply', { op, label, fileDates, fast });
     } catch (e) {
       $('#dlgOk').disabled = false;
       return toast(e.message, 7000);

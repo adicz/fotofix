@@ -102,11 +102,23 @@ Zakładka **Data** działa na zaznaczonych plikach:
 - **Przesuń** o dni, godziny, minuty, sekundy,
 - **Ustaw** konkretną datę — wszystkim tę samą, kolejno co N sekund (skany) albo jako **synchronizację zegara
   aparatu**: aktywny plik dostaje podaną datę, pozostałe przesuwają się o tę samą różnicę,
+- **Data z GPS** — czas z satelitów jest dokładny także wtedy, gdy zegar aparatu był źle ustawiony. Działa dla zdjęć
+  z GPS, filmów GoPro (początek nagrania) i plików RAW/GPR, które mają obok zdjęcie o tej samej nazwie. Gdy kamera nie
+  miała ustalonej pozycji, podgląd ostrzega, że godzina jest mniej pewna. Godzina wychodzi w strefie komputera.
 - **Data z nazwy pliku** — gdy nazwa ma tylko dzień, godzina zostaje.
+- **Kopiuj / wklej datę** — prawy klik na miniaturze → *Kopiuj datę* (Ctrl+C), zaznacz pliki docelowe
+  i prawy klik → *Wklej datę* (Ctrl+V). Kilka wklejanych plików dostaje kolejne sekundy, więc zachowują
+  swoją kolejność (np. klipy z kasety). Tak samo działa *Kopiuj / Wklej lokalizację*.
 
 Przesuwane są wszystkie pola dat naraz (EXIF, XMP, QuickTime, `Keys:CreationDate`), więc zostają spójne.
 Daty QuickTime w filmach są w UTC i przeliczane automatycznie; filmom bez strefy FotoFix dopisuje
 `Keys:CreationDate` ze strefą (jak iPhone), żeby Immich nie pokazywał ich godzinę czy dwie wcześniej.
+
+W filmach MP4/MOV sposób zapisu samych dat wybierasz w podglądzie:
+
+- **szybko** — zmienia się tylko nagłówek (do kilku MB), więc film 4 GB trwa ułamek sekundy, także na dysku sieciowym.
+  Obraz i dźwięk zostają nietknięte. Dopisanie strefy powiększa plik o rozmiar nagłówka (zwykle do 1 MB),
+- **przepisz cały plik** — exiftool tworzy nowy plik i dopiero gotowym zastępuje stary.
 
 Każdy zapis zaczyna się od podglądu **było → będzie** z szacowanym czasem. Opcja **„ustaw też datę pliku”**
 ustawia datę modyfikacji i utworzenia (widoczną w Eksploratorze) na datę z metadanych.
@@ -136,8 +148,8 @@ uruchomień. Dziennik zapisuje się po każdym pliku, więc przerwany zapis też
 
 ## Praca z Immichem
 
-1. Skopiuj folder z dysku sieciowego **na dysk lokalny**. Zapis na dysk sieciowy jest domyślnie zablokowany:
-   exiftool przepisuje cały plik, a słabe serwery NAS źle to znoszą (można świadomie odblokować).
+1. Skopiuj folder z dysku sieciowego **na dysk lokalny**. Zapis bezpośrednio na dysku sieciowym też działa
+   (FotoFix ostrzega pasekiem u góry), ale exiftool przepisuje cały plik przez sieć, a słabe serwery NAS źle to znoszą.
 2. Popraw w FotoFix.
 3. Skopiuj pliki z powrotem w to samo miejsce, **bez zmiany nazw** (Immich straciłby albumy i twarze).
 4. Immich → Administracja → Biblioteki zewnętrzne → **Skanuj**. Zapis zmienia datę modyfikacji pliku,
@@ -147,14 +159,20 @@ uruchomień. Dziennik zapisuje się po każdym pliku, więc przerwany zapis też
 
 | Pliki | Zapis |
 |---|---|
-| JPG, PNG, TIFF, WebP, HEIC, AVIF, RAW (DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF) | daty, GPS; obrót bez HEIC, AVIF, CR3 |
+| JPG, PNG, TIFF, WebP, HEIC, AVIF, RAW (DNG, GPR, CR2, CR3, NEF, ARW, ORF, RW2, RAF) | daty, GPS; obrót bez HEIC, AVIF, CR3 |
 | MP4, MOV, M4V, 3GP | daty (QuickTime, Track, Keys), GPS (`Keys:GPSCoordinates`), obrót (`Rotation`) |
-| AVI, MKV, MTS, WMV, MPG, GIF, BMP | tylko podgląd — exiftool nie zapisuje w nich metadanych |
+| AVI, MKV, MTS, WMV, MPG, GIF, BMP | tylko **data pliku** (modyfikacji i utworzenia) — exiftool nie zapisuje w nich metadanych |
+
+Takie pliki mają na miniaturze znacznik **tylko odczyt**. Zmiana daty ustawia w nich datę pliku — Immich bierze ją,
+gdy w pliku nie ma daty nagrania (np. `MOV*.MPG` ze starych aparatów Sony). Po skopiowaniu na NAS data modyfikacji
+zostaje. Jeśli plik ma datę w metadanych (np. część MTS), ta ma pierwszeństwo i FotoFix jej nie zmieni.
 
 ## Bezpieczeństwo plików
 
 - Zapis metadanych jest **bezstratny** — obraz i dźwięk nie są ponownie kompresowane (sprawdzone sumami SHA-256
   strumieni przed i po zapisie); plik rośnie o kilkaset bajtów.
+- Szybki zapis dat w filmach dopisuje nowy nagłówek na końcu pliku i dopiero gotowy włącza, więc przerwanie w dowolnej
+  chwili zostawia działający film. Po zapisie FotoFix sprawdza daty exiftoolem.
 - exiftool zapisuje nową wersję obok (`plik_exiftool_tmp`) i dopiero potem podmienia oryginał. Przerwany zapis
   zostawia oryginał nietknięty. Pozostałości FotoFix wykrywa przy wczytaniu folderu, a **Napraw** rozpoznaje,
   czy kopię usunąć, czy (gdy oryginału już nie ma) przywrócić pod właściwą nazwę. Takich plików nie usuwaj ręcznie.
@@ -192,6 +210,7 @@ uruchomień. Dziennik zapisuje się po każdym pliku, więc przerwany zapis też
 | `fotofix/dates.py` | daty: odczyt, data główna, przesuwanie, data z nazwy, strefy |
 | `fotofix/media.py` | skan folderu, model pliku z rekordów exiftool |
 | `fotofix/changes.py` | operacje → zmiany „było → będzie”, zapis, dziennik do cofania |
+| `fotofix/mp4.py` | szybka zmiana dat w nagłówku MP4/MOV, czas GPS z GoPro |
 | `fotofix/anomalies.py` | wykrywanie podejrzanych dat |
 | `fotofix/thumbs.py`, `rotate.py` | miniatury (Pillow, ffmpeg, podglądy RAW), obrót AI (ONNX) |
 | `fotofix/gui/` | serwer HTTP, okno pywebview, interfejs `static/` |
