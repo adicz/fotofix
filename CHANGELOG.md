@@ -3,6 +3,23 @@
 Format: [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), numeracja: [SemVer](https://semver.org/lang/pl/).
 Sekcję wersji wkleja do opisu wydania na GitHubie workflow `wydanie` (`.github/workflows/release.yml`).
 
+## [2.1.0] - 2026-12-20
+
+### Dodane
+- Kopiowanie daty z jednego pliku na inne: prawy klik na miniaturze → *Kopiuj datę* / *Wklej datę*
+  (Ctrl+C / Ctrl+V); kilka plików dostaje kolejne sekundy, żeby zachować ich kolejność. Tak samo lokalizacja.
+- **Data z GPS**: ustawia datę według czasu z satelitów, gdy zegar aparatu był źle ustawiony. Zdjęcia z GPS, filmy GoPro
+  (czas początku nagrania ze ścieżki GPMF) i pliki RAW/GPR mające obok zdjęcie o tej samej nazwie.
+- **Szybki zapis dat w filmach** MP4/MOV: tylko nagłówek pliku zamiast przepisywania gigabajtów. Sposób zapisu
+  wybiera się w podglądzie zmian; cofanie z Historii działa tak samo szybko.
+- Pliki GPR (RAW z GoPro): odczyt i zapis metadanych, miniatura ze zdjęcia JPG obok.
+
+### Zmienione
+- Pliki tylko do odczytu (MPG, AVI, MTS, MKV, WMV…) bez daty w metadanych: zmiana daty ustawia datę pliku
+  (modyfikacji i utworzenia), której Immich wtedy używa; da się ją też cofnąć z Historii.
+- Zapis na dysku sieciowym nie jest już blokowany — zostaje tylko ostrzeżenie (pasek u góry i w podglądzie zmian).
+- Znacznik „RO” na miniaturach to teraz „tylko odczyt”, z podpowiedzią, czemu pliku nie da się zmienić.
+
 ## [2.0.0] - 2026-12-05
 
 Pierwsze publiczne wydanie. Wersja 1.x (Node.js, używana tylko lokalnie) została przepisana na Pythona.
